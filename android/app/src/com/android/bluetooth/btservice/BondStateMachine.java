@@ -17,6 +17,7 @@
 package com.android.bluetooth.btservice;
 
 import static android.Manifest.permission.BLUETOOTH_CONNECT;
+import static android.Manifest.permission.BLUETOOTH_PRIVILEGED;
 import static android.bluetooth.BluetoothProfile.CONNECTION_POLICY_UNKNOWN;
 
 import static com.android.bluetooth.BluetoothStatsLog.BLUETOOTH_CROSS_LAYER_EVENT_REPORTED__EVENT_TYPE__BOND_RETRY;
@@ -26,6 +27,7 @@ import static java.util.Objects.requireNonNull;
 
 import android.annotation.NonNull;
 import android.annotation.Nullable;
+import android.annotation.RequiresPermission;
 import android.app.Activity;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothClass;
@@ -40,6 +42,7 @@ import android.os.Looper;
 import android.os.Message;
 import android.os.UserManager;
 import android.util.Log;
+import android.util.Pair;
 
 import com.android.bluetooth.BluetoothStatsLog;
 import com.android.bluetooth.Util;
@@ -569,12 +572,47 @@ public final class BondStateMachine extends StateMachine {
         return true;
     }
 
+    // Defining these properly would break current api
+    private static final int PERIPHERAL_GAMEPAD = BluetoothClass.Device.Major.PERIPHERAL | 0x08;
+    private static final int PERIPHERAL_REMOTE = BluetoothClass.Device.Major.PERIPHERAL | 0x0C;
+
+    private static final List<Pair<String, Integer>> accConfirmSkip = new ArrayList<>();
+
+    static {
+        // Jarvis, SHIELD Remote 2015
+        accConfirmSkip.add(new Pair<>("SHIELD Remote", PERIPHERAL_REMOTE));
+        // Thunderstrike, SHIELD Controller 2017
+        accConfirmSkip.add(new Pair<>("NVIDIA Controller v01.04", PERIPHERAL_GAMEPAD));
+    };
+
+    @RequiresPermission(BLUETOOTH_CONNECT)
+    private static boolean isSkipConfirmationAccessory(BluetoothDevice device) {
+        String deviceName = device.getName();
+        if (deviceName == null) {
+            return false;
+        }
+        for (Pair<String, Integer> entry : accConfirmSkip) {
+            if (deviceName.equals(entry.first)
+                    && device.getBluetoothClass().getDeviceClass() == entry.second) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    @RequiresPermission(allOf = {BLUETOOTH_CONNECT, BLUETOOTH_PRIVILEGED})
     private void sendPairingRequestIntent(
             BluetoothDevice device,
             Optional<Integer> maybePin,
             int variant,
             int pairingContext,
             int pairingAlgo) {
+        if (device != null && device.isBondingInitiatedLocally()
+                && isSkipConfirmationAccessory(device)) {
+            device.setPairingConfirmation(true);
+            return;
+        }
         Intent intent = new Intent(BluetoothDevice.ACTION_PAIRING_REQUEST);
         intent.putExtra(BluetoothDevice.EXTRA_DEVICE, device);
         maybePin.ifPresent(pin -> intent.putExtra(BluetoothDevice.EXTRA_PAIRING_KEY, pin));
