@@ -211,7 +211,12 @@ bool MessageLoopThread::EnableRealTimeScheduling() {
     return false;
   }
 
-  return handler_thread_->GetPriority() == os::Thread::Priority::REAL_TIME;
+  if (handler_thread_->GetPriority() != os::Thread::Priority::REAL_TIME) {
+    log::warn("SCHED_FIFO unsupported or not permitted on this device for thread {}, "
+              "continuing with normal scheduling",
+              *this);
+  }
+  return true;
 }
 
 std::optional<base::OnceClosure> MessageLoopThread::Post(base::OnceClosure closure) {
