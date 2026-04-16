@@ -1538,6 +1538,7 @@ public class BluetoothManagerService {
         }
 
         bluetoothStateChangeHandler(State.OFF, State.BLE_TURNING_ON);
+        mLastBindingTime = Instant.now(); // Lie to prevent crash in dump
         RolePermissionListener.registerForUser(mLooper, mUserContext, mUser, this::onRoleGranted);
     }
 
