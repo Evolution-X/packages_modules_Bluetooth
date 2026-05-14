@@ -284,7 +284,8 @@ public class HeadsetService extends ConnectableProfile {
         VolumeInfo volumeInfo =
                 new VolumeInfo.Builder(volStream)
                         .setMaxVolumeIndex(audioManager.getStreamMaxVolume(volStream))
-                        .setMinVolumeIndex(0)
+                        .setMinVolumeIndex(
+                                volStream == AudioManager.STREAM_VOICE_CALL ? 1 : 0)
                         .build();
         VolumeInfo volumeInfoAssistant =
                 new VolumeInfo.Builder(AudioManager.STREAM_ASSISTANT)
