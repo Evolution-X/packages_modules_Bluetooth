@@ -1844,10 +1844,6 @@ tBTM_STATUS btm_sec_service_access_request(const RawAddress& bd_addr, bool outgo
  *
  ******************************************************************************/
 void btm_sec_conn_req(const RawAddress& bda, const DEV_CLASS dc) {
-  // Host is not interested or approved connection. Save BDA and DC and pass request to L2CAP
-  BtmSecurity::Get().connecting_bda_ = bda;
-  BtmSecurity::Get().connecting_dc_ = dc;
-
   BtmDevice* p_device = btm_find_or_alloc_dev(bda);
   if (p_device == nullptr) {
     log::error("No memory to allocate new p_device");
@@ -1855,12 +1851,22 @@ void btm_sec_conn_req(const RawAddress& bda, const DEV_CLASS dc) {
   }
   p_device->sm4 |= BTM_SM4_CONN_PEND;
 
+  DEV_CLASS effective_dc = dc;
+  if ((dc == kDevClassEmpty || dc == kDevClassUnclassified) &&
+      p_device->dev_class != kDevClassEmpty && p_device->dev_class != kDevClassUnclassified) {
+    effective_dc = p_device->dev_class;
+  }
+
+  // Host is not interested or approved connection. Save BDA and DC and pass request to L2CAP
+  BtmSecurity::Get().connecting_bda_ = bda;
+  BtmSecurity::Get().connecting_dc_ = effective_dc;
+
   if (!com_android_bluetooth_flags_update_cod_on_incoming_connection()) {
     if (p_device->sec_rec.is_bonded() &&
         (p_device->dev_class == kDevClassEmpty || p_device->dev_class == kDevClassUnclassified)) {
-      log::debug("Updating CoD for bonded device {} to [0x{:x}, 0x{:x}, 0x{:x}]", bda, dc[0], dc[1],
-                 dc[2]);
-      p_device->dev_class = dc;
+      log::debug("Updating CoD for bonded device {} to [0x{:x}, 0x{:x}, 0x{:x}]", bda,
+                 effective_dc[0], effective_dc[1], effective_dc[2]);
+      p_device->dev_class = effective_dc;
       btif_update_remote_properties(bda, p_device->sec_bd_name, p_device->dev_class,
                                     p_device->device_type);
     }
@@ -1868,10 +1874,11 @@ void btm_sec_conn_req(const RawAddress& bda, const DEV_CLASS dc) {
   }
 
   // Update CoD if cached value does not match
-  if (dc != kDevClassEmpty && p_device->dev_class != kDevClassUnclassified &&
-      p_device->dev_class != dc) {
-    log::debug("Updating CoD for {} to [0x{:x}, 0x{:x}, 0x{:x}]", bda, dc[0], dc[1], dc[2]);
-    p_device->dev_class = dc;
+  if (effective_dc != kDevClassEmpty && effective_dc != kDevClassUnclassified &&
+      p_device->dev_class != effective_dc) {
+    log::debug("Updating CoD for {} to [0x{:x}, 0x{:x}, 0x{:x}]", bda,
+               effective_dc[0], effective_dc[1], effective_dc[2]);
+    p_device->dev_class = effective_dc;
     btif_update_remote_properties(bda, p_device->sec_bd_name, p_device->dev_class,
                                   p_device->device_type);
   }
@@ -2544,7 +2551,10 @@ void btm_io_capabilities_req(const RawAddress& bda) {
   BtmSecurity::Get().link_spec_.addrt.bda = evt_data.bd_addr;
   BtmSecurity::Get().link_spec_.transport = BT_TRANSPORT_BR_EDR;
 
-  if (evt_data.bd_addr == BtmSecurity::Get().connecting_bda_) {
+  if (evt_data.bd_addr == BtmSecurity::Get().connecting_bda_ &&
+      BtmSecurity::Get().connecting_dc_ != kDevClassEmpty &&
+      (BtmSecurity::Get().connecting_dc_ != kDevClassUnclassified ||
+       p_device->dev_class == kDevClassEmpty || p_device->dev_class == kDevClassUnclassified)) {
     p_device->dev_class = BtmSecurity::Get().connecting_dc_;
   }
 
@@ -2634,7 +2644,10 @@ void btm_io_capabilities_rsp(const tBTM_SP_IO_RSP evt_data) {
 
   /* We must have a device record here.
    * Use the connecting device's CoD for the connection */
-  if (evt_data.bd_addr == BtmSecurity::Get().connecting_bda_) {
+  if (evt_data.bd_addr == BtmSecurity::Get().connecting_bda_ &&
+      BtmSecurity::Get().connecting_dc_ != kDevClassEmpty &&
+      (BtmSecurity::Get().connecting_dc_ != kDevClassUnclassified ||
+       p_device->dev_class == kDevClassEmpty || p_device->dev_class == kDevClassUnclassified)) {
     p_device->dev_class = BtmSecurity::Get().connecting_dc_;
   }
 
@@ -4531,7 +4544,9 @@ void btm_sec_pin_code_request(const RawAddress& bda) {
 
   /* Use the connecting device's CoD for the connection */
   if ((bda == BtmSecurity::Get().connecting_bda_) &&
-      (BtmSecurity::Get().connecting_dc_ != kDevClassEmpty)) {
+      (BtmSecurity::Get().connecting_dc_ != kDevClassEmpty) &&
+      (BtmSecurity::Get().connecting_dc_ != kDevClassUnclassified ||
+       p_device->dev_class == kDevClassEmpty || p_device->dev_class == kDevClassUnclassified)) {
     log::info("CoD: previous value {}, replaced with {}", dev_class_text(p_device->dev_class),
               dev_class_text(BtmSecurity::Get().connecting_dc_));
     p_device->dev_class = BtmSecurity::Get().connecting_dc_;
