@@ -619,6 +619,34 @@ constructor(
         }
     }
 
+    /** Returns CODEC_ID_PREFERENCE_NONE when the user has never chosen a codec for [device]. */
+    fun getA2dpCodecIdPreference(device: BluetoothDevice): Long {
+        val a2dpSettings = getDeviceProto(device)?.a2DpSettings
+        return if (a2dpSettings?.hasCodecIdPreference() == true) {
+            a2dpSettings.codecIdPreference
+        } else {
+            CODEC_ID_PREFERENCE_NONE
+        }
+    }
+
+    fun setA2dpCodecIdPreference(device: BluetoothDevice, value: Long) {
+        val changed =
+            updateDevice(device) { existingDevice ->
+                existingDevice.copy {
+                    a2DpSettings = a2DpSettings.copy {
+                        if (value == CODEC_ID_PREFERENCE_NONE) {
+                            clearCodecIdPreference()
+                        } else {
+                            codecIdPreference = value
+                        }
+                    }
+                }
+            }
+        if (changed) {
+            logEvent(device, "a2dp codec id preference is $value")
+        }
+    }
+
     fun getPhonebookAccessPermission(device: BluetoothDevice): Int {
         val permissions = getDeviceProto(device)?.permissions
         val status = if (permissions?.hasPhonebook() == true) permissions.phonebook else null
@@ -1194,6 +1222,11 @@ constructor(
     /** Logs a metadata change event for dumpsys. */
     private fun logEvent(device: BluetoothDevice, log: String) {
         eventLog.logi(TAG, "${device.anonymizedAddress}: $log")
+    }
+
+    companion object {
+        /** Returned by [getA2dpCodecIdPreference] when the user has chosen no codec. */
+        const val CODEC_ID_PREFERENCE_NONE = -1L
     }
 
     // Serializer for the UserStorage proto to tell DataStore how to read and write the data.
