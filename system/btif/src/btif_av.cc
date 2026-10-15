@@ -66,6 +66,7 @@
 #include "osi/include/alarm.h"
 #include "osi/include/allocator.h"
 #include "stack/include/a2dp_codec_api.h"
+#include "stack/include/a2dp_hardware_codec_manager.h"
 #include "stack/include/avdt_api.h"
 #include "stack/include/avrc_api.h"
 #include "stack/include/avrc_defs.h"
@@ -2594,6 +2595,13 @@ bool BtifAvStateMachine::StateOpened::ProcessEvent(tBTA_AV_EVT event, void* p_da
         return false;
       }
 
+      if (!bluetooth::a2dp::HardwareCodecManager::GetInstance()->SupportsCodec(
+                  current_codec->codecIndex())) {
+        log::info("codec {} does not use the audio context, not reconfiguring",
+                  current_codec->name());
+        break;
+      }
+
       btav_a2dp_codec_config_t codec_config{
               .codec_type = current_codec->codecIndex(),
               .codec_priority = BTAV_A2DP_CODEC_PRIORITY_HIGHEST,
@@ -2897,6 +2905,13 @@ bool BtifAvStateMachine::StateStarted::ProcessEvent(tBTA_AV_EVT event, void* p_d
         A2dpCodecConfig* current_codec = bta_av_get_a2dp_current_codec();
         if (current_codec == nullptr) {
           return false;
+        }
+
+        if (!bluetooth::a2dp::HardwareCodecManager::GetInstance()->SupportsCodec(
+                    current_codec->codecIndex())) {
+          log::info("codec {} does not use the audio context, not reconfiguring",
+                    current_codec->name());
+          break;
         }
 
         btav_a2dp_codec_config_t codec_config{
