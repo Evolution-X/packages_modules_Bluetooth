@@ -1459,7 +1459,7 @@ BtStatus HeadsetInterface::PhoneStateChange(int num_active, int num_held,
           snprintf(ag_res.str, sizeof(ag_res.str), "%s", call_number_stream.str().c_str());
         }
         {
-          std::string cell_number(number);
+          std::string cell_number(number ? number : "");
           BTM_LogHistory(kBtmLogTag, bd_addr, "Call Incoming",
                          std::format("number:{}", PRIVATE_CELL(cell_number)));
         }
