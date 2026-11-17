@@ -1742,6 +1742,16 @@ static BtStatus disconnect(RawAddress bd_addr, tBLE_ADDR_TYPE addr_type, tBT_TRA
       p_dev->state = BTHH_CONN_STATE_DISCONNECTED;
 
       btif_hh_cb.new_connection_requests.remove(link_spec);
+
+      // The upper layer may still be in CONNECTING, as reported by btif_hh_connect(). Report
+      // DISCONNECTED, or it keeps refusing connect requests. disconnect() runs in the caller's
+      // context, so post to the JNI thread.
+      log::info("Reporting DISCONNECTED for concluded connection attempt {}", p_dev->link_spec);
+      do_in_jni_thread(base::BindOnce(
+              [](AclLinkSpec link_spec) {
+                BTHH_STATE_UPDATE(link_spec, BTHH_CONN_STATE_DISCONNECTED, BTHH_OK);
+              },
+              p_dev->link_spec));
       return BtifStatus(DONE);
     } else if (std::find(btif_hh_cb.new_connection_requests.begin(),
                          btif_hh_cb.new_connection_requests.end(),
