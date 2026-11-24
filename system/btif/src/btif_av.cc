@@ -893,6 +893,13 @@ static void btif_av_source_set_low_latency_codec_handler_delayed(bool is_low_lat
   btif_av_handle_event(AVDT_TSEP_SNK, peer->PeerAddress(), kBtaHandleUnknown, btif_av_event);
 }
 
+// RR: only a codec the audio HAL provider picks reads the audio context. For any other codec the
+// update just ends the session and starts it again, and some audio HALs never resume the stream.
+static bool btif_av_codec_follows_audio_context() {
+  A2dpCodecConfig* current_codec = bta_av_get_a2dp_current_codec();
+  return current_codec != nullptr && current_codec->isHardwareProviderCodec();
+}
+
 const RawAddress& btif_av_find_by_handle(tBTA_AV_HNDL bta_handle) {
   BtifAvPeer* peer = nullptr;
   if (btif_av_both_enable()) {
@@ -2499,7 +2506,8 @@ bool BtifAvStateMachine::StateOpened::ProcessEvent(uint32_t event, void* p_data)
 
       BTA_AvSetLatency(peer_.BtaHandle(), is_low_latency);
 
-      if (!p_set_latency_req->reconfigure_codec || peer_.GetLowLatencyMode() == is_low_latency) {
+      if (!p_set_latency_req->reconfigure_codec || peer_.GetLowLatencyMode() == is_low_latency ||
+          !btif_av_codec_follows_audio_context()) {
         log::info("skipping codec re-configuration for low_latency={} reconfigure_codec={}",
                   is_low_latency, p_set_latency_req->reconfigure_codec);
         break;
@@ -2783,7 +2791,8 @@ bool BtifAvStateMachine::StateStarted::ProcessEvent(uint32_t event, void* p_data
 
       BTA_AvSetLatency(peer_.BtaHandle(), is_low_latency);
 
-      if (p_set_latency_req->reconfigure_codec && peer_.GetLowLatencyMode() != is_low_latency) {
+      if (p_set_latency_req->reconfigure_codec && peer_.GetLowLatencyMode() != is_low_latency &&
+          btif_av_codec_follows_audio_context()) {
         log::info("updating the codec configuration for low_latency={}", is_low_latency);
 
         peer_.SetLowLatencyMode(is_low_latency);
