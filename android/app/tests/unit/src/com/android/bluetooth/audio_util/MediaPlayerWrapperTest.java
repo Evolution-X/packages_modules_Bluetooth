@@ -294,6 +294,50 @@ public class MediaPlayerWrapperTest {
         assertThat(wrapper.isMetadataSynced(wrapper.getCurrentMediaData())).isTrue();
     }
 
+    @Test
+    public void shortQueueTitle_sendsFullPlayingTitleWithoutWaiting() {
+        mTestQueue.get(0).setDescription(null);
+        doReturn(getQueueFromDescriptions(mTestQueue)).when(mMockController).getQueue();
+        MediaPlayerWrapper wrapper =
+                MediaPlayerWrapperFactory.wrap(mMockContext, mMockController, mThread.getLooper());
+        wrapper.registerCallback(mTestCbs);
+        verify(mMockController).registerCallback(mControllerCbs.capture(), any());
+
+        mTestMetadata.putString(MediaMetadata.METADATA_KEY_TITLE, "BT Test Song (Live)");
+        MediaMetadata playing = mTestMetadata.build();
+        doReturn(playing).when(mMockController).getMetadata();
+        mControllerCbs.getValue().onMetadataChanged(playing);
+
+        verify(mTestCbs).mediaUpdatedCallback(mMediaUpdateData.capture());
+        MediaData data = mMediaUpdateData.getValue();
+        assertThat(data.metadata.title).isEqualTo("BT Test Song (Live)");
+        assertThat(data.queue.get(0).title).isEqualTo("BT Test Song");
+        assertThat(wrapper.getTimeoutHandler().hasMessages(MSG_TIMEOUT)).isFalse();
+    }
+
+    @Test
+    public void shortQueueTitle_requiresUnambiguousActiveItem() {
+        mTestQueue.get(0).setDescription(null);
+        mTestMetadata.putString(MediaMetadata.METADATA_KEY_TITLE, "BT Test Song (Live)");
+        mTestMetadata.putString(MediaMetadata.METADATA_KEY_MEDIA_ID, "100");
+        MediaData data =
+                new MediaData(
+                        Util.toMetadata(mMockContext, mTestMetadata.build()),
+                        mTestState.build(),
+                        Util.toMetadataList(mMockContext, getQueueFromDescriptions(mTestQueue)));
+        assertThat(MediaPlayerWrapper.isMetadataSynced(data)).isTrue();
+
+        mTestMetadata.putString(MediaMetadata.METADATA_KEY_MEDIA_ID, "101");
+        data.metadata = Util.toMetadata(mMockContext, mTestMetadata.build());
+        assertThat(MediaPlayerWrapper.isMetadataSynced(data)).isFalse();
+
+        mTestMetadata.putString(MediaMetadata.METADATA_KEY_MEDIA_ID, "100");
+        data.metadata = Util.toMetadata(mMockContext, mTestMetadata.build());
+        data.queue.get(1).artist = "BT Test Artist";
+        data.queue.get(1).title = "BT Test Song (Radio Edit)";
+        assertThat(MediaPlayerWrapper.isMetadataSynced(data)).isFalse();
+    }
+
     /*
      * Test to make sure that if a new controller is registered with different metadata than the
      * previous controller, the new metadata is pulled upon registration.

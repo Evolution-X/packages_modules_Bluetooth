@@ -28,6 +28,8 @@ import com.android.bluetooth.util.Text;
 import java.util.Objects;
 
 public class Metadata implements Cloneable {
+    // Util substitutes AVRCP IDs. Keep the session ID only for checking queue consistency.
+    String sessionMediaId;
     public String mediaId;
     public String title;
     public String artist;
@@ -53,6 +55,7 @@ public class Metadata implements Cloneable {
     @Override
     public Metadata clone() {
         Metadata data = new Metadata();
+        data.sessionMediaId = sessionMediaId;
         data.mediaId = mediaId;
         data.title = title;
         data.artist = artist;
@@ -237,7 +240,8 @@ public class Metadata implements Cloneable {
             }
 
             // Then, check the extras in the description for even better data
-            return fromBundle(desc.getExtras()).setMediaId(desc.getMediaId());
+            mMetadata.sessionMediaId = desc.getMediaId();
+            return fromBundle(desc.getExtras()).setMediaId(mMetadata.sessionMediaId);
         }
 
         /**

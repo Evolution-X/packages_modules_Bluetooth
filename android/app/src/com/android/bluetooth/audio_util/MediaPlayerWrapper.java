@@ -319,11 +319,56 @@ public class MediaPlayerWrapper {
                 Log.d(TAG, "Only title and artist match");
                 return true;
             }
+            if (matchesShortQueueTitle(item, data)) return true;
             Log.d(TAG, "Metadata mismatch");
             return false;
         }
         Log.d(TAG, "Active item missing from queue");
         return false;
+    }
+
+    // A sparse queue may omit a version suffix present in the playing title. Never strip
+    // versions from both titles or change the metadata sent to the remote device.
+    private static boolean matchesShortQueueTitle(Metadata item, MediaData data) {
+        final Metadata playing = data.metadata;
+        if (!Metadata.EMPTY_ALBUM.equals(item.album)
+                || !Metadata.EMPTY_DURATION.equals(item.duration)
+                || item.artist == null
+                || item.artist.isBlank()
+                || !item.artist.equals(playing.artist)
+                || item.title == null
+                || item.title.isBlank()
+                || Metadata.EMPTY_TITLE.equals(item.title)
+                || item.title.endsWith(")")
+                || playing.title == null) {
+            return false;
+        }
+        if (item.sessionMediaId != null
+                && !item.sessionMediaId.isBlank()
+                && playing.sessionMediaId != null
+                && !playing.sessionMediaId.isBlank()
+                && !item.sessionMediaId.equals(playing.sessionMediaId)) {
+            return false;
+        }
+
+        final String prefix = item.title + " (";
+        if (!playing.title.startsWith(prefix) || !playing.title.endsWith(")")) return false;
+        final String version = playing.title.substring(prefix.length(), playing.title.length() - 1);
+        if (version.isBlank() || version.contains("(") || version.contains(")")) return false;
+
+        // A second edition or a repeated queue ID makes this match ambiguous.
+        boolean found = false;
+        for (Metadata other : data.queue) {
+            if (item.mediaId.equals(other.mediaId)) {
+                if (found) return false;
+                found = true;
+            } else if (item.artist.equals(other.artist)
+                    && other.title != null
+                    && (item.title.equals(other.title) || other.title.startsWith(prefix))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
