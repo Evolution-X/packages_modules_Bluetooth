@@ -255,51 +255,43 @@ public class MediaPlayerWrapper {
 
     void toggleRepeat(boolean on) {}
 
-    /** Return whether the queue, metadata, and queueID are all in sync. */
+    // getCurrentMediaData() uses the cached queue, which may lag behind the controller.
+    private MediaData readControllerData() {
+        return new MediaData(
+                getCurrentMetadata(),
+                getPlaybackState(),
+                Util.toMetadataList(mContext, getQueue()));
+    }
+
     boolean isMetadataSynced() {
-        return isMetadataSynced(
-                new MediaData(
-                        Util.toMetadata(mContext, getMetadata()),
-                        getPlaybackState(),
-                        Util.toMetadataList(mContext, getQueue())));
+        return isMetadataSynced(readControllerData());
     }
 
     public static boolean isMetadataSynced(MediaData data) {
-        final List<Metadata> queue = data.queue;
         final PlaybackState state = data.state;
-        if (!queue.isEmpty() && state != null && state.getActiveQueueItemId() != -1) {
-            // Check if currentPlayingQueueId is in the current Queue
-            Metadata qitem = null;
-
-            final String nowPlayingId = Util.NOW_PLAYING_PREFIX + state.getActiveQueueItemId();
-            for (Metadata item : queue) {
-                if (item.mediaId.equals(nowPlayingId)) {
-                    // The item exists in the current queue
-                    qitem = item;
-                    break;
-                }
-            }
-
-            // Check if current playing song in Queue matches current Metadata
-            final Metadata mdata = data.metadata;
-            if (qitem == null || !qitem.equals(mdata)) {
-                Log.d(TAG, "Metadata currently out of sync");
-                Log.d(TAG, "  └ Current queueItem: " + qitem);
-                Log.d(TAG, "  └ Current metadata : " + mdata);
-
-                // Some player do not provide full song info in queue item, allow case
-                // that only title and artist match.
-                if (qitem != null
-                        && Objects.equals(qitem.title, mdata.title)
-                        && Objects.equals(qitem.artist, mdata.artist)) {
-                    Log.d(TAG, "Only Title and Artist info sync for metadata");
-                    return true;
-                }
-                return false;
-            }
+        if (data.queue.isEmpty()
+                || state == null
+                || state.getActiveQueueItemId() == MediaSession.QueueItem.UNKNOWN_ID) {
+            return true;
         }
 
-        return true;
+        final String nowPlayingId = Util.NOW_PLAYING_PREFIX + state.getActiveQueueItemId();
+        final Metadata metadata = data.metadata;
+        for (Metadata item : data.queue) {
+            if (!nowPlayingId.equals(item.mediaId)) continue;
+            if (item.equals(metadata)) return true;
+
+            // Some players only supply the title and artist in the queue.
+            if (Objects.equals(item.title, metadata.title)
+                    && Objects.equals(item.artist, metadata.artist)) {
+                Log.d(TAG, "Only title and artist match");
+                return true;
+            }
+            Log.d(TAG, "Metadata mismatch");
+            return false;
+        }
+        Log.d(TAG, "Active item missing from queue");
+        return false;
     }
 
     /**
@@ -318,11 +310,7 @@ public class MediaPlayerWrapper {
 
         // Update the current data since it could have changed while we weren't registered for
         // updates
-        mCurrentData =
-                new MediaData(
-                        Util.toMetadata(mContext, getMetadata()),
-                        getPlaybackState(),
-                        Util.toMetadataList(mContext, getQueue()));
+        mCurrentData = readControllerData();
 
         synchronized (mCallbackLock) {
             mControllerCallbacks = new MediaControllerListener(mMediaController, mLooper);
@@ -355,11 +343,7 @@ public class MediaPlayerWrapper {
 
             // Update the current data since it could be different on the new controller for the
             // player
-            mCurrentData =
-                    new MediaData(
-                            Util.toMetadata(mContext, getMetadata()),
-                            getPlaybackState(),
-                            Util.toMetadataList(mContext, getQueue()));
+            mCurrentData = readControllerData();
 
             mControllerCallbacks = new MediaControllerListener(mMediaController, mLooper);
         }
@@ -402,17 +386,14 @@ public class MediaPlayerWrapper {
                 return;
             }
 
-            final Metadata metadata = Util.toMetadata(mContext, getMetadata());
-            final PlaybackState state = getPlaybackState();
-            Log.e(TAG, "Timeout while waiting for metadata to sync for " + mPackageName);
-            Log.e(TAG, "  └ Current Metadata: " + metadata);
-            Log.e(TAG, "  └ Current PlaybackState: " + state);
-            List<Metadata> current_queue = Util.toMetadataList(mContext, getQueue());
-            for (int i = 0; i < current_queue.size(); i++) {
-                Log.e(TAG, "  └ QueueItem(" + i + "): " + current_queue.get(i));
-            }
-
-            sendMediaUpdate(new MediaData(metadata, state, current_queue));
+            final MediaData data = readControllerData();
+            Log.e(
+                    TAG,
+                    "Timeout while waiting for metadata to sync for "
+                            + mPackageName
+                            + ", queue size="
+                            + data.queue.size());
+            sendMediaUpdate(data);
         }
     }
 
@@ -484,7 +465,7 @@ public class MediaPlayerWrapper {
             }
 
             final Metadata mData = Util.toMetadata(mContext, metadata);
-            Log.v(TAG, "onMetadataChanged(): " + mPackageName + " : " + mData);
+            Log.v(TAG, "onMetadataChanged(): " + mPackageName);
 
             // TODO: Certain players update different metadata fields as they load, such as Album
             // Art. For track changed updates we only care about the song information like title
@@ -519,7 +500,11 @@ public class MediaPlayerWrapper {
             }
 
             mPlaybackStateChangeEventLogger.logv(
-                    TAG, "onPlaybackStateChanged(): " + mPackageName + " : " + state);
+                    TAG,
+                    "onPlaybackStateChanged(): "
+                            + mPackageName
+                            + ", state="
+                            + (state == null ? "null" : state.getState()));
 
             if (!playstateEquals(state, playbackState)) {
                 Log.e(TAG, "The callback playback state doesn't match the current state");
@@ -565,14 +550,6 @@ public class MediaPlayerWrapper {
                         TAG,
                         "onQueueChanged(): " + mPackageName + " tried to update with no new data");
                 return;
-            }
-
-            // The following is a large enough debug operation such that we want to guard it was an
-            // isLoggable check
-            if (Log.isLoggable(TAG, Log.DEBUG)) {
-                for (int i = 0; i < current_queue.size(); i++) {
-                    Log.d(TAG, "  └ QueueItem(" + i + "): " + current_queue.get(i));
-                }
             }
 
             trySendMediaUpdate(mediaQueue, metadata, state);
