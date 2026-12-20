@@ -36,6 +36,7 @@
 #include <sstream>
 #include <string>
 
+#include "audio_hal_interface/a2dp_encoding.h"
 #include "embdrv/sbc/encoder/include/sbc_encoder.h"
 #include "gd/common/utils.h"
 #include "hardware/bt_av.h"
@@ -66,7 +67,7 @@ typedef struct {
 } tA2DP_SBC_CIE;
 
 /* SBC Source codec capabilities */
-static const tA2DP_SBC_CIE a2dp_sbc_source_caps = {
+static const tA2DP_SBC_CIE a2dp_sbc_base_caps = {
         (A2DP_SBC_IE_SAMP_FREQ_44),                         /* samp_freq */
         (A2DP_SBC_IE_CH_MD_MONO | A2DP_SBC_IE_CH_MD_JOINT), /* ch_mode */
         (A2DP_SBC_IE_BLOCKS_16 | A2DP_SBC_IE_BLOCKS_12 | A2DP_SBC_IE_BLOCKS_8 |
@@ -77,6 +78,14 @@ static const tA2DP_SBC_CIE a2dp_sbc_source_caps = {
         A2DP_SBC_MAX_BITPOOL,              /* max_bitpool */
         BTAV_A2DP_CODEC_BITS_PER_SAMPLE_16 /* bits_per_sample */
 };
+
+static tA2DP_SBC_CIE get_sbc_source_caps() {
+  auto caps = a2dp_sbc_base_caps;
+  if (bluetooth::audio::a2dp::supports_sbc_48khz()) {
+    caps.samp_freq |= A2DP_SBC_IE_SAMP_FREQ_48;
+  }
+  return caps;
+}
 
 /* SBC Sink codec capabilities */
 static const tA2DP_SBC_CIE a2dp_sbc_sink_caps = {
@@ -804,7 +813,8 @@ bool A2DP_AdjustCodecSbc(uint8_t* p_codec_info) {
 }
 
 bool A2DP_InitCodecConfigSbc(AvdtpSepConfig* p_cfg) {
-  return A2DP_BuildInfoSbc(AVDT_MEDIA_TYPE_AUDIO, &a2dp_sbc_source_caps, p_cfg->codec_info);
+  const auto caps = get_sbc_source_caps();
+  return A2DP_BuildInfoSbc(AVDT_MEDIA_TYPE_AUDIO, &caps, p_cfg->codec_info);
 }
 
 bool A2DP_InitCodecConfigSbcSink(AvdtpSepConfig* p_cfg) {
@@ -813,24 +823,24 @@ bool A2DP_InitCodecConfigSbcSink(AvdtpSepConfig* p_cfg) {
 
 A2dpCodecConfigSbcSource::A2dpCodecConfigSbcSource(btav_a2dp_codec_priority_t codec_priority)
     : A2dpCodecConfigSbcBase(BTAV_A2DP_CODEC_INDEX_SOURCE_SBC, "SBC", codec_priority, true) {
-  // Compute the local capability
-  if (a2dp_sbc_source_caps.samp_freq & A2DP_SBC_IE_SAMP_FREQ_44) {
+  const auto caps = get_sbc_source_caps();
+  if (caps.samp_freq & A2DP_SBC_IE_SAMP_FREQ_44) {
     codec_local_capability_.sample_rate |= BTAV_A2DP_CODEC_SAMPLE_RATE_44100;
   }
-  if (a2dp_sbc_source_caps.samp_freq & A2DP_SBC_IE_SAMP_FREQ_48) {
+  if (caps.samp_freq & A2DP_SBC_IE_SAMP_FREQ_48) {
     codec_local_capability_.sample_rate |= BTAV_A2DP_CODEC_SAMPLE_RATE_48000;
   }
-  codec_local_capability_.bits_per_sample = a2dp_sbc_source_caps.bits_per_sample;
-  if (a2dp_sbc_source_caps.ch_mode & A2DP_SBC_IE_CH_MD_MONO) {
+  codec_local_capability_.bits_per_sample = caps.bits_per_sample;
+  if (caps.ch_mode & A2DP_SBC_IE_CH_MD_MONO) {
     codec_local_capability_.channel_mode |= BTAV_A2DP_CODEC_CHANNEL_MODE_MONO;
   }
-  if (a2dp_sbc_source_caps.ch_mode & A2DP_SBC_IE_CH_MD_JOINT) {
+  if (caps.ch_mode & A2DP_SBC_IE_CH_MD_JOINT) {
     codec_local_capability_.channel_mode |= BTAV_A2DP_CODEC_CHANNEL_MODE_STEREO;
   }
-  if (a2dp_sbc_source_caps.ch_mode & A2DP_SBC_IE_CH_MD_STEREO) {
+  if (caps.ch_mode & A2DP_SBC_IE_CH_MD_STEREO) {
     codec_local_capability_.channel_mode |= BTAV_A2DP_CODEC_CHANNEL_MODE_STEREO;
   }
-  if (a2dp_sbc_source_caps.ch_mode & A2DP_SBC_IE_CH_MD_DUAL) {
+  if (caps.ch_mode & A2DP_SBC_IE_CH_MD_DUAL) {
     codec_local_capability_.channel_mode |= BTAV_A2DP_CODEC_CHANNEL_MODE_STEREO;
   }
 }
@@ -1009,7 +1019,8 @@ tA2DP_STATUS A2dpCodecConfigSbcBase::setCodecConfig(const uint8_t* p_peer_codec_
   uint8_t block_len;
   uint8_t num_subbands;
   uint8_t alloc_method;
-  const tA2DP_SBC_CIE* p_a2dp_sbc_caps = (is_source_) ? &a2dp_sbc_source_caps : &a2dp_sbc_sink_caps;
+  const auto caps = is_source_ ? get_sbc_source_caps() : a2dp_sbc_sink_caps;
+  const auto* p_a2dp_sbc_caps = &caps;
 
   // Save the internal state
   btav_a2dp_codec_config_t saved_codec_config = codec_config_;
@@ -1063,7 +1074,10 @@ tA2DP_STATUS A2dpCodecConfigSbcBase::setCodecConfig(const uint8_t* p_peer_codec_
 
   // Select the sample frequency if there is no user preference
   do {
-    // Compute the selectable capability
+    // A rejected frequency may have been removed from this peer's capabilities.
+    if (is_source_ && is_capability) {
+      codec_selectable_capability_.sample_rate = BTAV_A2DP_CODEC_SAMPLE_RATE_NONE;
+    }
     if (samp_freq & A2DP_SBC_IE_SAMP_FREQ_44) {
       codec_selectable_capability_.sample_rate |= BTAV_A2DP_CODEC_SAMPLE_RATE_44100;
     }
@@ -1081,8 +1095,9 @@ tA2DP_STATUS A2dpCodecConfigSbcBase::setCodecConfig(const uint8_t* p_peer_codec_
       break;
     }
 
-    // No user preference - try the default config
-    if (select_best_sample_rate(a2dp_sbc_default_config.samp_freq & peer_info_cie.samp_freq,
+    // Keep the sink default. A source can prefer the highest common rate.
+    if (!is_source_ &&
+        select_best_sample_rate(a2dp_sbc_default_config.samp_freq & peer_info_cie.samp_freq,
                                 &result_config_cie, &codec_config_)) {
       break;
     }
@@ -1355,7 +1370,8 @@ bool A2dpCodecConfigSbcBase::setPeerCodecCapabilities(const uint8_t* p_peer_code
   tA2DP_SBC_CIE peer_info_cie;
   uint8_t samp_freq;
   uint8_t ch_mode;
-  const tA2DP_SBC_CIE* p_a2dp_sbc_caps = (is_source_) ? &a2dp_sbc_source_caps : &a2dp_sbc_sink_caps;
+  const auto caps = is_source_ ? get_sbc_source_caps() : a2dp_sbc_sink_caps;
+  const auto* p_a2dp_sbc_caps = &caps;
 
   // Save the internal state
   btav_a2dp_codec_config_t saved_codec_selectable_capability = codec_selectable_capability_;

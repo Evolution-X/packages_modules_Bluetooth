@@ -140,6 +140,8 @@ bool init_decoder(bluetooth::audio::a2dp::StreamCallbacks const* stream_callback
   return test::mock::audio_hal_interface_a2dp_encoding::init_decoder(stream_callbacks,
                                                                      offload_enabled);
 }
+bool supports_sbc_48khz() { return false; }
+
 bool is_hal_enabled() {
   inc_func_call_count(__func__);
   return test::mock::audio_hal_interface_a2dp_encoding::is_hal_enabled();

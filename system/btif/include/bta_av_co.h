@@ -112,6 +112,8 @@ public:
    */
   A2dpCodecConfig* GetPeerCurrentCodec(const RawAddress& peer_address);
 
+  bool RetrySbc(tBTA_AV_HNDL handle, const RawAddress& address, uint8_t seid, uint8_t* codec_info);
+
   /**
    * Process the audio initialization.
    * Get the codec configuration for given codec index.

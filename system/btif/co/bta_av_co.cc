@@ -47,13 +47,16 @@
 #include "btif/include/btif_a2dp_source.h"
 #include "btif/include/btif_av.h"
 #include "btif/include/btif_av_co.h"
+#include "btif/include/btif_storage.h"
 #include "device/include/device_iot_conf_defs.h"
 #include "device/include/device_iot_config.h"
+#include "device/include/interop.h"
 #include "include/hardware/bt_av.h"
 #include "osi/include/allocator.h"
 #include "stack/include/a2dp_codec_api.h"
 #include "stack/include/a2dp_constants.h"
 #include "stack/include/a2dp_ext.h"
+#include "stack/include/a2dp_sbc_constants.h"
 #include "stack/include/avdt_api.h"
 #include "stack/include/bt_hdr.h"
 #include "stack/include/bt_uuid16.h"
@@ -211,6 +214,14 @@ static bool bta_av_co_should_select_hardware_codec(
         const ::bluetooth::audio::a2dp::provider::a2dp_configuration& hardware_config,
         const btav_a2dp_codec_config_t& user_codec_config);
 
+static bool disable_sbc_48khz(const RawAddress& address, const uint8_t* info) {
+  return A2DP_SourceCodecIndex(info) == BTAV_A2DP_CODEC_INDEX_SOURCE_SBC &&
+         (info[A2DP_SBC_IE_SAMP_FREQ_IDX] & A2DP_SBC_IE_SAMP_FREQ_48) &&
+         !bluetooth::audio::a2dp::provider::supports_codec(BTAV_A2DP_CODEC_INDEX_SOURCE_SBC) &&
+         interop_match_addr_or_name(INTEROP_DISABLE_SBC_48KHZ, address,
+                                    btif_storage_get_remote_device_property);
+}
+
 tA2DP_STATUS BtaAvCo::ProcessSourceGetConfig(tBTA_AV_HNDL bta_av_handle,
                                              const RawAddress& peer_address, uint8_t* p_codec_info,
                                              uint8_t* p_sep_info_idx, uint8_t seid,
@@ -250,6 +261,9 @@ tA2DP_STATUS BtaAvCo::ProcessSourceGetConfig(tBTA_AV_HNDL bta_av_handle,
                  p_codec_info[3], p_codec_info[4], p_codec_info[5], p_codec_info[6]);
 
       memcpy(p_sink->codec_caps, p_codec_info, AVDT_CODEC_SIZE);
+      if (disable_sbc_48khz(peer_address, p_codec_info)) {
+        p_sink->codec_caps[A2DP_SBC_IE_SAMP_FREQ_IDX] &= ~A2DP_SBC_IE_SAMP_FREQ_48;
+      }
       p_sink->sep_info_idx = *p_sep_info_idx;
       p_sink->seid = seid;
       p_sink->num_protect = *p_num_protect;
@@ -343,6 +357,41 @@ tA2DP_STATUS BtaAvCo::ProcessSourceGetConfig(tBTA_AV_HNDL bta_av_handle,
   ReportSourceCodecState(p_peer);
 
   return A2DP_SUCCESS;
+}
+
+bool BtaAvCo::RetrySbc(tBTA_AV_HNDL handle, const RawAddress& address, uint8_t seid,
+                       uint8_t* codec_info) {
+  std::lock_guard<std::recursive_mutex> lock(peer_cache_->codec_lock_);
+  auto* peer = peer_cache_->FindPeer(handle);
+  if (!peer || peer->addr != address || peer->acceptor || peer->opened ||
+      A2DP_SourceCodecIndex(codec_info) != BTAV_A2DP_CODEC_INDEX_SOURCE_SBC ||
+      A2DP_GetTrackSampleRate(codec_info) != 48000) {
+    return false;
+  }
+
+  auto* codec = peer->GetCodecs() ? peer->GetCodecs()->getCurrentCodecConfig() : nullptr;
+  if (!codec || codec->isHardwareProviderCodec() ||
+      codec->codecIndex() != BTAV_A2DP_CODEC_INDEX_SOURCE_SBC) {
+    return false;
+  }
+  auto* sink = peer_cache_->FindPeerSink(peer, codec->codecIndex(), ContentProtectFlag());
+  if (!sink || sink != peer->p_sink || sink->seid != seid) {
+    return false;
+  }
+
+  // Restrict only this endpoint for this connection. The next request cannot retry again.
+  auto& rates = sink->codec_caps[A2DP_SBC_IE_SAMP_FREQ_IDX];
+  if (!(rates & A2DP_SBC_IE_SAMP_FREQ_44) || !(rates & A2DP_SBC_IE_SAMP_FREQ_48)) {
+    return false;
+  }
+  rates &= ~A2DP_SBC_IE_SAMP_FREQ_48;
+  if (!AttemptSourceCodecSelection(*codec, peer)) {
+    rates |= A2DP_SBC_IE_SAMP_FREQ_48;
+    return false;
+  }
+  memcpy(codec_info, peer->codec_config, AVDT_CODEC_SIZE);
+  ReportSourceCodecState(peer);
+  return true;
 }
 
 tA2DP_STATUS BtaAvCo::ProcessSinkGetConfig(tBTA_AV_HNDL bta_av_handle,
@@ -530,7 +579,11 @@ void BtaAvCo::ProcessSetConfig(tBTA_AV_HNDL bta_av_handle, const RawAddress& pee
       }
     } else if (t_local_sep == AVDT_TSEP_SRC) {
       log::debug("peer {} is A2DP SINK", p_peer->addr);
-      status = SetCodecOtaConfig(p_peer, p_codec_info, num_protect, p_protect_info, t_local_sep);
+      if (disable_sbc_48khz(peer_address, p_codec_info)) {
+        status = A2DP_NOT_SUPPORTED_SAMPLING_FREQUENCY;
+      } else {
+        status = SetCodecOtaConfig(p_peer, p_codec_info, num_protect, p_protect_info, t_local_sep);
+      }
 
       // Check if reconfiguration is needed
       if (status == A2DP_SUCCESS && num_protect == 1 && !p_peer->ContentProtectActive()) {
@@ -1505,6 +1558,11 @@ static bool bta_av_co_should_select_hardware_codec(
   }
   log::error("select unknown software codec: {}", A2DP_CodecIndexStr(software_codec_index));
   return false;
+}
+
+bool bta_av_co_audio_retry_sbc(tBTA_AV_HNDL handle, const RawAddress& address, uint8_t seid,
+                               uint8_t* codec_info) {
+  return bta_av_co_cb.RetrySbc(handle, address, seid, codec_info);
 }
 
 tA2DP_STATUS bta_av_co_audio_getconfig(tBTA_AV_HNDL bta_av_handle, const RawAddress& peer_address,

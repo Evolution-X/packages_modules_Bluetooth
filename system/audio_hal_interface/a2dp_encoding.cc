@@ -16,12 +16,15 @@
 
 #include "a2dp_encoding.h"
 
+#include <atomic>
 #include <vector>
 
 #include "aidl/a2dp/a2dp_encoding_aidl.h"
+#include "aidl/a2dp/codec_status_aidl.h"
 #include "hal_version_manager.h"
 #include "hardware/bt_av.h"
 #include "hidl/a2dp_encoding_hidl.h"
+#include "hidl/codec_status_hidl.h"
 
 namespace bluetooth {
 namespace audio {
@@ -58,15 +61,26 @@ std::string ahal_codec_configuration::ToString() const {
   return result_string;
 }
 
+// Read the filtered HAL preferences only during profile initialization.
+static std::atomic_bool sbc_48khz_supported{false};
+
 bool update_codec_offloading_capabilities(
         const std::vector<btav_a2dp_codec_config_t>& framework_preference,
         bool supports_a2dp_hw_offload_v2) {
-  if (HalVersionManager::GetHalTransport() == BluetoothAudioHalTransport::HIDL) {
-    return hidl::a2dp::update_codec_offloading_capabilities(framework_preference);
+  const auto transport = HalVersionManager::GetHalTransport();
+  if (transport == BluetoothAudioHalTransport::HIDL) {
+    const bool updated = hidl::a2dp::update_codec_offloading_capabilities(framework_preference);
+    sbc_48khz_supported = updated && hidl::codec::SupportsSbc48kHz();
+    return updated;
   }
-  return aidl::a2dp::update_codec_offloading_capabilities(framework_preference,
-                                                          supports_a2dp_hw_offload_v2);
+  const bool updated = aidl::a2dp::update_codec_offloading_capabilities(framework_preference,
+                                                                        supports_a2dp_hw_offload_v2);
+  sbc_48khz_supported = updated && transport == BluetoothAudioHalTransport::AIDL &&
+                        aidl::a2dp::codec::SupportsSbc48kHz();
+  return updated;
 }
+
+bool supports_sbc_48khz() { return sbc_48khz_supported; }
 
 // Check if new bluetooth_audio is enabled
 bool is_hal_enabled() {
@@ -104,6 +118,7 @@ bool init_decoder(bluetooth::audio::a2dp::StreamCallbacks const* stream_callback
 
 // Clean up BluetoothAudio HAL
 void cleanup() {
+  sbc_48khz_supported = false;
   if (HalVersionManager::GetHalTransport() == BluetoothAudioHalTransport::HIDL) {
     hidl::a2dp::cleanup();
     return;

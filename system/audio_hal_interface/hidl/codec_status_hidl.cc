@@ -538,6 +538,24 @@ bool UpdateOffloadingCapabilities(
   return true;
 }
 
+bool SupportsSbc48kHz() {
+  // Match the first enabled SBC entry, just like IsCodecOffloadingEnabled.
+  for (const auto& preference : offloading_preference) {
+    const auto& codec = preference.codecCapabilities();
+    if (codec.codecType != CodecType::SBC) {
+      continue;
+    }
+    const auto& caps = codec.capabilities;
+    if (caps.getDiscriminator() != decltype(caps.getDiscriminator())::sbcCapabilities) {
+      return false;
+    }
+    const auto& sbc = caps.sbcCapabilities();
+    return (sbc.sampleRate & SampleRate::RATE_48000) && (sbc.sampleRate & SampleRate::RATE_44100) &&
+           (sbc.bitsPerSample & BitsPerSample::BITS_16);
+  }
+  return false;
+}
+
 bool getHalPcmConfiguration(const ahal_codec_configuration& config,
                             PcmParameters* pcm_configuration) {
   if (pcm_configuration == nullptr) {

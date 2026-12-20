@@ -400,6 +400,9 @@ typedef enum {
   // fallback in the stack for those devices.
   INTEROP_DISABLE_PROFILE_FALLBACK,
 
+  // Some sinks accept SBC at 48 kHz but fail to play it correctly.
+  INTEROP_DISABLE_SBC_48KHZ,
+
   END_OF_INTEROP_LIST
 } interop_feature_t;
 
