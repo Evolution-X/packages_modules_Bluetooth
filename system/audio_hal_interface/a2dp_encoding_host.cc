@@ -251,7 +251,7 @@ bool update_codec_offloading_capabilities(
   return false;
 }
 
-bool supports_sbc_48khz() { return false; }
+SbcOffloadCapabilities get_sbc_offload_capabilities() { return {}; }
 
 // Checking if new bluetooth_audio is enabled
 bool is_hal_enabled() { return true; }

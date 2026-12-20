@@ -62,7 +62,7 @@ std::string ahal_codec_configuration::ToString() const {
 }
 
 // Read the filtered HAL preferences only during profile initialization.
-static std::atomic_bool sbc_48khz_supported{false};
+static std::atomic<SbcOffloadCapabilities> sbc_offload_caps{};
 
 bool update_codec_offloading_capabilities(
         const std::vector<btav_a2dp_codec_config_t>& framework_preference,
@@ -70,17 +70,18 @@ bool update_codec_offloading_capabilities(
   const auto transport = HalVersionManager::GetHalTransport();
   if (transport == BluetoothAudioHalTransport::HIDL) {
     const bool updated = hidl::a2dp::update_codec_offloading_capabilities(framework_preference);
-    sbc_48khz_supported = updated && hidl::codec::SupportsSbc48kHz();
+    sbc_offload_caps = updated ? hidl::codec::GetSbcOffloadCapabilities() : SbcOffloadCapabilities{};
     return updated;
   }
   const bool updated = aidl::a2dp::update_codec_offloading_capabilities(framework_preference,
                                                                         supports_a2dp_hw_offload_v2);
-  sbc_48khz_supported = updated && transport == BluetoothAudioHalTransport::AIDL &&
-                        aidl::a2dp::codec::SupportsSbc48kHz();
+  sbc_offload_caps = updated && transport == BluetoothAudioHalTransport::AIDL
+                             ? aidl::a2dp::codec::GetSbcOffloadCapabilities()
+                             : SbcOffloadCapabilities{};
   return updated;
 }
 
-bool supports_sbc_48khz() { return sbc_48khz_supported; }
+SbcOffloadCapabilities get_sbc_offload_capabilities() { return sbc_offload_caps.load(); }
 
 // Check if new bluetooth_audio is enabled
 bool is_hal_enabled() {
@@ -118,7 +119,7 @@ bool init_decoder(bluetooth::audio::a2dp::StreamCallbacks const* stream_callback
 
 // Clean up BluetoothAudio HAL
 void cleanup() {
-  sbc_48khz_supported = false;
+  sbc_offload_caps = SbcOffloadCapabilities{};
   if (HalVersionManager::GetHalTransport() == BluetoothAudioHalTransport::HIDL) {
     hidl::a2dp::cleanup();
     return;

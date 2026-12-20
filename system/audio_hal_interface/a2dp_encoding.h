@@ -92,8 +92,12 @@ bool update_codec_offloading_capabilities(
         const std::vector<btav_a2dp_codec_config_t>& framework_preference,
         bool supports_a2dp_hw_offload_v2);
 
-// Whether the enabled SBC encoder advertises both 48 kHz and the 44.1 kHz fallback.
-bool supports_sbc_48khz();
+struct SbcOffloadCapabilities {
+  bool supports_48khz = false;
+  uint8_t dual_max_bitpool = 0;
+};
+
+SbcOffloadCapabilities get_sbc_offload_capabilities();
 
 // Check if new bluetooth_audio is enabled
 bool is_hal_enabled();

@@ -26,6 +26,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <algorithm>
 #include <cinttypes>
 #include <cstdint>
 
@@ -141,6 +142,14 @@ void a2dp_sbc_encoder_init(const tA2DP_ENCODER_INIT_PEER_PARAMS* p_peer_params,
   a2dp_sbc_encoder_update(a2dp_codec_config, &restart_input, &restart_output, &config_updated);
 }
 
+static uint16_t sbc_dual_bitrate(uint16_t sample_rate, int max_bitpool, uint16_t mtu) {
+  // At 48 kHz a 20 ms tick needs up to eight frames in at most three packets.
+  const int bytes_per_frame = (mtu - A2DP_HDR_SIZE) / 3;
+  const int pool = std::clamp((bytes_per_frame - 12) / 4, 2, max_bitpool);
+  // SBC_Encoder_Init takes whole kbit/s and rounds the bitpool down.
+  return ((12 + 4 * pool) * sample_rate + 15999) / 16000;
+}
+
 // Update the A2DP SBC encoder.
 // |a2dp_codec_config| is the A2DP codec to use for the update.
 static void a2dp_sbc_encoder_update(A2dpCodecConfig* a2dp_codec_config, bool* p_restart_input,
@@ -216,9 +225,13 @@ static void a2dp_sbc_encoder_update(A2dpCodecConfig* a2dp_codec_config, bool* p_
 
   // Set the initial target bit rate
   const tA2DP_ENCODER_INIT_PEER_PARAMS& peer_params = a2dp_sbc_encoder_cb.peer_params;
-  p_encoder_params->u16BitRate = a2dp_sbc_source_rate(peer_params.is_peer_edr);
-
   a2dp_sbc_encoder_cb.TxAaMtuSize = adjust_effective_mtu(peer_params);
+  p_encoder_params->u16BitRate = a2dp_sbc_source_rate(peer_params.is_peer_edr);
+  if (p_encoder_params->s16ChannelMode == SBC_DUAL && peer_params.is_peer_edr &&
+      p_encoder_params->s16NumOfBlocks == 16 && p_encoder_params->s16NumOfSubBands == 8) {
+    p_encoder_params->u16BitRate =
+            sbc_dual_bitrate(s16SamplingFreq, max_bitpool, a2dp_sbc_encoder_cb.TxAaMtuSize);
+  }
   log::info("MTU={}, peer_mtu={} min_bitpool={} max_bitpool={}", a2dp_sbc_encoder_cb.TxAaMtuSize,
             peer_params.peer_mtu, min_bitpool, max_bitpool);
   log::info(
@@ -819,6 +832,11 @@ static uint32_t a2dp_sbc_frame_length(void) {
 uint32_t a2dp_sbc_get_bitrate() {
   SBC_ENC_PARAMS* p_encoder_params = &a2dp_sbc_encoder_cb.sbc_encoder_params;
   log::info("bit rate {}", p_encoder_params->u16BitRate);
+  if (p_encoder_params->s16ChannelMode == SBC_DUAL && p_encoder_params->s16NumOfBlocks == 16 &&
+      p_encoder_params->s16NumOfSubBands == 8) {
+    // The offload encoder accepts b/s. Preserve the exact frame rate at 44.1 kHz.
+    return a2dp_sbc_frame_length() * a2dp_sbc_encoder_cb.feeding_params.sample_rate / 16;
+  }
   return p_encoder_params->u16BitRate * 1000;
 }
 

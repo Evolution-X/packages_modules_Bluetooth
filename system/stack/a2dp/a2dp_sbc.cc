@@ -31,6 +31,7 @@
 #include <com_android_bluetooth_flags.h>
 #include <string.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <mutex>
 #include <sstream>
@@ -79,10 +80,17 @@ static const tA2DP_SBC_CIE a2dp_sbc_base_caps = {
         BTAV_A2DP_CODEC_BITS_PER_SAMPLE_16 /* bits_per_sample */
 };
 
-static tA2DP_SBC_CIE get_sbc_source_caps() {
+// Dual Channel at bitpool 38 gives 452025 b/s at 44.1 kHz.
+static constexpr uint8_t kSbcXqMinBitpool = 38;
+
+static tA2DP_SBC_CIE get_sbc_source_caps(
+        audio::a2dp::SbcOffloadCapabilities offload = audio::a2dp::get_sbc_offload_capabilities()) {
   auto caps = a2dp_sbc_base_caps;
-  if (bluetooth::audio::a2dp::supports_sbc_48khz()) {
+  if (offload.supports_48khz) {
     caps.samp_freq |= A2DP_SBC_IE_SAMP_FREQ_48;
+  }
+  if (offload.dual_max_bitpool >= kSbcXqMinBitpool) {
+    caps.ch_mode |= A2DP_SBC_IE_CH_MD_DUAL;
   }
   return caps;
 }
@@ -1008,6 +1016,26 @@ static bool select_audio_channel_mode(const btav_a2dp_codec_config_t* p_codec_au
   return false;
 }
 
+static bool select_sbc_dual(const tA2DP_SBC_CIE& peer, uint8_t dual_max_bitpool,
+                            bool is_capability, tA2DP_SBC_CIE& result) {
+  const bool dual = result.ch_mode == A2DP_SBC_IE_CH_MD_DUAL;
+  if (!dual && (result.ch_mode != A2DP_SBC_IE_CH_MD_JOINT || !is_capability ||
+                !(peer.ch_mode & A2DP_SBC_IE_CH_MD_DUAL))) {
+    return true;
+  }
+  // With 16 blocks and 8 subbands a Dual Channel frame takes 12 + 4 * bitpool
+  // bytes. These are the largest pools below the A2DP limit of 512 kbit/s.
+  const uint8_t limit = result.samp_freq == A2DP_SBC_IE_SAMP_FREQ_48 ? 39 : 43;
+  const auto pool = std::min({limit, dual_max_bitpool, result.max_bitpool});
+  if (result.block_len != A2DP_SBC_IE_BLOCKS_16 || result.min_bitpool != A2DP_SBC_IE_MIN_BITPOOL ||
+      pool < kSbcXqMinBitpool || (is_capability && !(peer.ch_mode & A2DP_SBC_IE_CH_MD_JOINT))) {
+    return !dual;
+  }
+  result.ch_mode = A2DP_SBC_IE_CH_MD_DUAL;
+  result.max_bitpool = pool;
+  return true;
+}
+
 tA2DP_STATUS A2dpCodecConfigSbcBase::setCodecConfig(const uint8_t* p_peer_codec_info,
                                                     bool is_capability,
                                                     uint8_t* p_result_codec_config) {
@@ -1019,7 +1047,8 @@ tA2DP_STATUS A2dpCodecConfigSbcBase::setCodecConfig(const uint8_t* p_peer_codec_
   uint8_t block_len;
   uint8_t num_subbands;
   uint8_t alloc_method;
-  const auto caps = is_source_ ? get_sbc_source_caps() : a2dp_sbc_sink_caps;
+  const auto offload = audio::a2dp::get_sbc_offload_capabilities();
+  const auto caps = is_source_ ? get_sbc_source_caps(offload) : a2dp_sbc_sink_caps;
   const auto* p_a2dp_sbc_caps = &caps;
 
   // Save the internal state
@@ -1312,6 +1341,12 @@ tA2DP_STATUS A2dpCodecConfigSbcBase::setCodecConfig(const uint8_t* p_peer_codec_
             "info min/max = 0x{:x}/0x{:x}",
             p_a2dp_sbc_caps->min_bitpool, p_a2dp_sbc_caps->max_bitpool, peer_info_cie.min_bitpool,
             peer_info_cie.max_bitpool);
+    status = AVDTP_UNSUPPORTED_CONFIGURATION;
+    goto fail;
+  }
+
+  if (is_source_ && !select_sbc_dual(peer_info_cie, offload.dual_max_bitpool, is_capability,
+                                     result_config_cie)) {
     status = AVDTP_UNSUPPORTED_CONFIGURATION;
     goto fail;
   }

@@ -33,7 +33,7 @@ using ::bluetooth::audio::a2dp::ahal_codec_configuration;
 bool UpdateOffloadingCapabilities(
         const std::vector<btav_a2dp_codec_config_t>& framework_preference);
 
-bool SupportsSbc48kHz();
+::bluetooth::audio::a2dp::SbcOffloadCapabilities GetSbcOffloadCapabilities();
 
 /// Return the pcm configuration to be used for the software encoding audio
 /// session with the Bluetooth Audio HAL. Returns false if the
