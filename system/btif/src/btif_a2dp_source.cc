@@ -489,9 +489,6 @@ bool btif_a2dp_source_start_session(const RawAddress& peer_address,
 
 /// Return the MTU for the active peer audio connection.
 static uint16_t btif_a2dp_get_peer_mtu(A2dpCodecConfig* a2dp_config) {
-  uint8_t codec_info[AVDT_CODEC_SIZE];
-  a2dp_config->copyOutOtaCodecConfig(codec_info);
-
   RawAddress peer_addr = btif_av_source_active_peer();
   tA2DP_ENCODER_INIT_PEER_PARAMS peer_params;
   bta_av_co_get_peer_params(peer_addr, &peer_params);
@@ -506,8 +503,11 @@ static uint16_t btif_a2dp_get_peer_mtu(A2dpCodecConfig* a2dp_config) {
   // When SBC headsets report middle quality bitpool under a larger MTU, we
   // reduce the packet size to prevent the hardware encoder from putting too
   // many frames in one packet.
-  if (a2dp_config->codecIndex() == BTAV_A2DP_CODEC_INDEX_SOURCE_SBC &&
-      codec_info[2] /* maxBitpool */ <= A2DP_SBC_BITPOOL_MIDDLE_QUALITY) {
+  uint8_t codec_info[AVDT_CODEC_SIZE];
+  if (peer_mtu > MAX_2MBPS_AVDTP_MTU &&
+      a2dp_config->codecIndex() == BTAV_A2DP_CODEC_INDEX_SOURCE_SBC &&
+      a2dp_config->copyOutOtaCodecConfig(codec_info) &&
+      codec_info[A2DP_SBC_IE_MAX_BITPOOL_IDX] <= A2DP_SBC_BITPOOL_MIDDLE_QUALITY) {
     peer_mtu = MAX_2MBPS_AVDTP_MTU;
   }
 
