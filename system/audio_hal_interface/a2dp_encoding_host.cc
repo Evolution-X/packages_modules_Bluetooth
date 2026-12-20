@@ -114,7 +114,7 @@ tA2DP_STATUS parse_a2dp_configuration(::bluetooth::a2dp::CodecId /* codec_id */,
 
 std::optional<btav_a2dp_hal_provider_info_t> get_provider_info() { return std::nullopt; }
 
-bool supports_sbc_48khz() { return false; }
+SbcOffloadCapabilities get_sbc_offload_capabilities() { return {}; }
 
 btav_a2dp_codec_sample_rate_t get_supported_pcm_sample_rates() {
   return BTAV_A2DP_CODEC_SAMPLE_RATE_NONE;

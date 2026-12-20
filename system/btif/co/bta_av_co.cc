@@ -63,6 +63,8 @@
 #include "stack/include/bt_hdr.h"
 #include "stack/include/bt_uuid16.h"
 #include "stack/include/btm_ble_api.h"
+#include "stack/include/btm_client_interface.h"
+#include "stack/include/hcidefs.h"
 
 using namespace bluetooth;
 using bluetooth::a2dp::HardwareCodecManager;
@@ -232,6 +234,27 @@ static bool bta_av_co_should_select_hardware_codec(
         const ::bluetooth::audio::a2dp::provider::a2dp_configuration& hardware_config,
         const btav_a2dp_codec_config_t& user_codec_config);
 
+static bool disable_sbc_dual(const RawAddress& address, const uint8_t* info, bool is_capability) {
+  if (A2DP_SourceCodecIndex(info) != BTAV_A2DP_CODEC_INDEX_SOURCE_SBC ||
+      !(info[A2DP_SBC_IE_CH_MD_IDX] & A2DP_SBC_IE_CH_MD_DUAL) ||
+      !bluetooth::audio::a2dp::get_sbc_offload_capabilities().dual_max_bitpool ||
+      HardwareCodecManager::GetInstance()->SupportsCodec(BTAV_A2DP_CODEC_INDEX_SOURCE_SBC)) {
+    return false;
+  }
+  // Keep the option to retry Joint Stereo on the same endpoint.
+  if (is_capability && !(info[A2DP_SBC_IE_CH_MD_IDX] & A2DP_SBC_IE_CH_MD_JOINT)) {
+    return true;
+  }
+  // The media MTU is not known until OPEN. Require five-slot EDR on the ACL first.
+  const auto& peer = get_btm_client_interface().peer;
+  const auto* features = peer.BTM_ReadRemoteFeatures(address);
+  return !features || !HCI_EDR_ACL_2MPS_SUPPORTED(features) ||
+         !HCI_5_SLOT_EDR_ACL_SUPPORTED(features) ||
+         peer.BTM_GetMaxPacketSize(address) < HCI_EDR2_DH5_PACKET_SIZE ||
+         interop_match_addr_or_name(INTEROP_DISABLE_SBC_DUAL_CHANNEL, address,
+                                    btif_storage_get_remote_device_property);
+}
+
 static bool disable_sbc_48khz(const RawAddress& address, const uint8_t* info) {
   return A2DP_SourceCodecIndex(info) == BTAV_A2DP_CODEC_INDEX_SOURCE_SBC &&
          (info[A2DP_SBC_IE_SAMP_FREQ_IDX] & A2DP_SBC_IE_SAMP_FREQ_48) &&
@@ -281,6 +304,9 @@ tA2DP_STATUS BtaAvCo::ProcessSourceGetConfig(tBTA_AV_HNDL bta_av_handle,
       memcpy(p_sink->codec_caps, p_codec_info, AVDT_CODEC_SIZE);
       if (disable_sbc_48khz(peer_address, p_codec_info)) {
         p_sink->codec_caps[A2DP_SBC_IE_SAMP_FREQ_IDX] &= ~A2DP_SBC_IE_SAMP_FREQ_48;
+      }
+      if (disable_sbc_dual(peer_address, p_codec_info, true)) {
+        p_sink->codec_caps[A2DP_SBC_IE_CH_MD_IDX] &= ~A2DP_SBC_IE_CH_MD_DUAL;
       }
       p_sink->sep_info_idx = *p_sep_info_idx;
       p_sink->seid = seid;
@@ -386,8 +412,7 @@ bool BtaAvCo::RetrySbc(tBTA_AV_HNDL handle, const RawAddress& address, uint8_t s
   std::lock_guard<std::recursive_mutex> lock(peer_cache_->codec_lock_);
   auto* peer = peer_cache_->FindPeer(handle);
   if (!peer || peer->addr != address || peer->acceptor || peer->opened ||
-      A2DP_SourceCodecIndex(codec_info) != BTAV_A2DP_CODEC_INDEX_SOURCE_SBC ||
-      A2DP_GetTrackSampleRate(codec_info) != 48000) {
+      A2DP_SourceCodecIndex(codec_info) != BTAV_A2DP_CODEC_INDEX_SOURCE_SBC) {
     return false;
   }
 
@@ -401,14 +426,22 @@ bool BtaAvCo::RetrySbc(tBTA_AV_HNDL handle, const RawAddress& address, uint8_t s
     return false;
   }
 
-  // Restrict only this endpoint for this connection. The next request cannot retry again.
-  auto& rates = sink->codec_caps[A2DP_SBC_IE_SAMP_FREQ_IDX];
-  if (!(rates & A2DP_SBC_IE_SAMP_FREQ_44) || !(rates & A2DP_SBC_IE_SAMP_FREQ_48)) {
+  // Fall back once on this SEID, keeping the peer's other endpoints intact.
+  auto& caps = sink->codec_caps[A2DP_SBC_IE_SAMP_FREQ_IDX];
+  const uint8_t saved = caps;
+  const bool dual = codec_info[A2DP_SBC_IE_CH_MD_IDX] & A2DP_SBC_IE_CH_MD_DUAL;
+  if (dual && (!(caps & A2DP_SBC_IE_CH_MD_DUAL) || !(caps & A2DP_SBC_IE_CH_MD_JOINT))) {
     return false;
   }
-  rates &= ~A2DP_SBC_IE_SAMP_FREQ_48;
+  if ((dual || A2DP_GetTrackSampleRate(codec_info) == 48000) && (caps & A2DP_SBC_IE_SAMP_FREQ_44) &&
+      (caps & A2DP_SBC_IE_SAMP_FREQ_48)) {
+    caps &= ~A2DP_SBC_IE_SAMP_FREQ_48;
+  } else if (!dual) {
+    return false;
+  }
+  caps &= ~A2DP_SBC_IE_CH_MD_DUAL;
   if (!AttemptSourceCodecSelection(*codec, peer)) {
-    rates |= A2DP_SBC_IE_SAMP_FREQ_48;
+    caps = saved;
     return false;
   }
   memcpy(codec_info, peer->codec_config, AVDT_CODEC_SIZE);
@@ -607,6 +640,8 @@ void BtaAvCo::ProcessSetConfig(tBTA_AV_HNDL bta_av_handle, const RawAddress& pee
       log::debug("peer {} is A2DP SINK", p_peer->addr);
       if (disable_sbc_48khz(peer_address, p_codec_info)) {
         status = A2DP_NOT_SUPPORTED_SAMPLING_FREQUENCY;
+      } else if (disable_sbc_dual(peer_address, p_codec_info, false)) {
+        status = A2DP_NOT_SUPPORTED_CHANNEL_MODE;
       } else {
         status = SetCodecOtaConfig(p_peer, p_codec_info, num_protect, p_protect_info, t_local_sep);
       }

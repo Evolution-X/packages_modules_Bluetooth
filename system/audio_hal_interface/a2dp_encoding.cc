@@ -217,11 +217,11 @@ btav_a2dp_codec_sample_rate_t get_supported_pcm_sample_rates() {
   return hidl::a2dp::get_supported_pcm_sample_rates();
 }
 
-bool supports_sbc_48khz() {
+SbcOffloadCapabilities get_sbc_offload_capabilities() {
   if (HalVersionManager::GetHalTransport() == BluetoothAudioHalTransport::HIDL) {
-    return hidl::codec::SupportsSbc48kHz();
+    return hidl::codec::GetSbcOffloadCapabilities();
   }
-  return aidl::a2dp::codec::SupportsSbc48kHz();
+  return aidl::a2dp::codec::GetSbcOffloadCapabilities();
 }
 
 }  // namespace a2dp

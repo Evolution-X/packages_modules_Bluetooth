@@ -34,6 +34,7 @@
 #include "bta/av/bta_av_int.h"
 #include "bta/include/bta_av_co.h"
 #include "bta_av_api.h"
+#include "stack/include/a2dp_sbc_constants.h"
 #include "stack/include/bt_uuid16.h"
 
 using namespace bluetooth;
@@ -54,11 +55,28 @@ enum {
 
 static bool retry_sbc_open(tBTA_AV_SCB* scb, const tBTA_AV_STR_MSG& msg) {
   const auto& error = msg.msg.hdr;
-  if (msg.avdt_event != AVDT_OPEN_CFM_EVT || error.err_param != AVDT_ASC_CODEC ||
-      (error.err_code != A2DP_INVALID_SAMPLING_FREQUENCY &&
-       error.err_code != A2DP_NOT_SUPPORTED_SAMPLING_FREQUENCY &&
-       error.err_code != AVDT_ERR_UNSUP_CFG)) {
+  if (msg.avdt_event != AVDT_OPEN_CFM_EVT || error.err_param != AVDT_ASC_CODEC) {
     return false;
+  }
+  switch (error.err_code) {
+    case A2DP_INVALID_SAMPLING_FREQUENCY:
+    case A2DP_NOT_SUPPORTED_SAMPLING_FREQUENCY:
+      if (!(scb->cfg.codec_info[A2DP_SBC_IE_SAMP_FREQ_IDX] & A2DP_SBC_IE_SAMP_FREQ_48)) {
+        return false;
+      }
+      break;
+    case AVDT_ERR_UNSUP_CFG:
+      break;
+    case A2DP_INVALID_CHANNEL_MODE:
+    case A2DP_NOT_SUPPORTED_CHANNEL_MODE:
+    case A2DP_INVALID_MAXIMUM_BITPOOL_VALUE:
+    case A2DP_NOT_SUPPORTED_MAXIMUM_BITPOOL_VALUE:
+      if (!(scb->cfg.codec_info[A2DP_SBC_IE_CH_MD_IDX] & A2DP_SBC_IE_CH_MD_DUAL)) {
+        return false;
+      }
+      break;
+    default:
+      return false;
   }
   if (scb->uuid_int != UUID_SERVCLASS_AUDIO_SOURCE || scb->sep_info_idx >= scb->num_seps ||
       scb->sep_idx >= BTAV_A2DP_CODEC_INDEX_MAX ||

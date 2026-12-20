@@ -137,8 +137,12 @@ void set_remote_delay(uint16_t delay_report);
 // Query the PCM capabilities for the software encoding data path.
 btav_a2dp_codec_sample_rate_t get_supported_pcm_sample_rates();
 
-// Whether the enabled SBC encoder advertises both 48 kHz and the 44.1 kHz fallback.
-bool supports_sbc_48khz();
+struct SbcOffloadCapabilities {
+  bool supports_48khz = false;
+  uint8_t dual_max_bitpool = 0;
+};
+
+SbcOffloadCapabilities get_sbc_offload_capabilities();
 
 // Definitions for A2DP hardware offload codec extensibility.
 namespace provider {

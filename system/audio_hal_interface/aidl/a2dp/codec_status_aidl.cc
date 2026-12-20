@@ -600,7 +600,7 @@ bool UpdateOffloadingCapabilities(
   return true;
 }
 
-bool SupportsSbc48kHz() {
+::bluetooth::audio::a2dp::SbcOffloadCapabilities GetSbcOffloadCapabilities() {
   // Match the first enabled SBC entry, just like IsCodecOffloadingEnabled.
   for (const auto& preference : offloading_preference) {
     const auto& codec = preference.get<AudioCapabilities::a2dpCapabilities>();
@@ -608,13 +608,22 @@ bool SupportsSbc48kHz() {
       continue;
     }
     if (codec.capabilities.getTag() != CodecCapabilities::Capabilities::sbcCapabilities) {
-      return false;
+      return {};
     }
     const auto& sbc = codec.capabilities.get<CodecCapabilities::Capabilities::sbcCapabilities>();
-    return ContainedInVector(sbc.sampleRateHz, 48000) &&
-           ContainedInVector(sbc.sampleRateHz, 44100) && ContainedInVector(sbc.bitsPerSample, 16);
+    if (!ContainedInVector(sbc.sampleRateHz, 44100) || !ContainedInVector(sbc.bitsPerSample, 16)) {
+      return {};
+    }
+    const bool dual = ContainedInVector(sbc.channelMode, SbcChannelMode::DUAL) &&
+                      ContainedInVector(sbc.channelMode, SbcChannelMode::JOINT_STEREO) &&
+                      ContainedInVector(sbc.blockLength, 16) &&
+                      ContainedInVector(sbc.numSubbands, 8) &&
+                      ContainedInVector(sbc.allocMethod, SbcAllocMethod::ALLOC_MD_L) &&
+                      sbc.minBitpool == 2 && sbc.maxBitpool >= 2 && sbc.maxBitpool <= 250;
+    return {.supports_48khz = ContainedInVector(sbc.sampleRateHz, 48000),
+            .dual_max_bitpool = static_cast<uint8_t>(dual ? sbc.maxBitpool : 0)};
   }
-  return false;
+  return {};
 }
 
 bool getHalPcmConfiguration(const ahal_codec_configuration& config,

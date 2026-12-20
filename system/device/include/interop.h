@@ -416,6 +416,9 @@ typedef enum {
   // Some sinks accept SBC at 48 kHz but fail to play it correctly.
   INTEROP_DISABLE_SBC_48KHZ,
 
+  // Some sinks advertise Dual Channel but cannot sustain playback.
+  INTEROP_DISABLE_SBC_DUAL_CHANNEL,
+
   END_OF_INTEROP_LIST
 } interop_feature_t;
 
