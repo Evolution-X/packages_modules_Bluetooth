@@ -32,7 +32,9 @@
 #include <cstdint>
 
 #include "bta/av/bta_av_int.h"
+#include "bta/include/bta_av_co.h"
 #include "bta_av_api.h"
+#include "stack/include/bt_uuid16.h"
 
 using namespace bluetooth;
 
@@ -49,6 +51,30 @@ enum {
   BTA_AV_RCFG_SST,
   BTA_AV_CLOSING_SST
 };
+
+static bool retry_sbc_open(tBTA_AV_SCB* scb, const tBTA_AV_STR_MSG& msg) {
+  const auto& error = msg.msg.hdr;
+  if (msg.avdt_event != AVDT_OPEN_CFM_EVT || error.err_param != AVDT_ASC_CODEC ||
+      (error.err_code != A2DP_INVALID_SAMPLING_FREQUENCY &&
+       error.err_code != A2DP_NOT_SUPPORTED_SAMPLING_FREQUENCY &&
+       error.err_code != AVDT_ERR_UNSUP_CFG)) {
+    return false;
+  }
+  if (scb->uuid_int != UUID_SERVCLASS_AUDIO_SOURCE || scb->sep_info_idx >= scb->num_seps ||
+      scb->sep_idx >= BTAV_A2DP_CODEC_INDEX_MAX ||
+      msg.handle != scb->seps[scb->sep_idx].av_handle) {
+    return false;
+  }
+
+  const uint8_t seid = scb->sep_info[scb->sep_info_idx].seid;
+  if (!bta_av_co_audio_retry_sbc(scb->hndl, scb->PeerAddress(), seid, scb->cfg.codec_info)) {
+    return false;
+  }
+
+  AvdtpSepConfig cfg = scb->cfg;
+  cfg.psc_mask = scb->cur_psc_mask;
+  return AVDT_OpenReq(msg.handle, scb->PeerAddress(), scb->hdi, seid, &cfg) == AVDT_SUCCESS;
+}
 
 static void bta_av_ssm_metric_event(const RawAddress& bd_addr, uint16_t event) {
   switch (event) {
@@ -230,6 +256,9 @@ void bta_av_ssm_execute(tBTA_AV_SCB* p_scb, uint16_t event, tBTA_AV_DATA* p_data
           event_handler2 = &bta_av_str_opened;
           break;
         case BTA_AV_STR_OPEN_FAIL_EVT:
+          if (p_data != nullptr && retry_sbc_open(p_scb, p_data->str_msg)) {
+            break;
+          }
           log_metric_event = true;
           p_scb->state = BTA_AV_CLOSING_SST;
           event_handler1 = &bta_av_open_failed;

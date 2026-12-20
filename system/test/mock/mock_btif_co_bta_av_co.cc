@@ -107,6 +107,7 @@ void bta_av_co_audio_drop(tBTA_AV_HNDL bta_av_handle, const RawAddress& peer_add
   inc_func_call_count(__func__);
   test::mock::btif_co_bta_av_co::bta_av_co_audio_drop(bta_av_handle, peer_address);
 }
+bool bta_av_co_audio_retry_sbc(tBTA_AV_HNDL, const RawAddress&, uint8_t, uint8_t*) { return false; }
 tA2DP_STATUS bta_av_co_audio_getconfig(tBTA_AV_HNDL bta_av_handle, const RawAddress& peer_address,
                                        uint8_t* p_codec_info, uint8_t* p_sep_info_idx, uint8_t seid,
                                        uint8_t* p_num_protect, uint8_t* p_protect_info) {

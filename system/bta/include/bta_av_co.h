@@ -85,6 +85,9 @@ tA2DP_STATUS bta_av_co_audio_getconfig(tBTA_AV_HNDL bta_av_handle, const RawAddr
                                        uint8_t* p_codec_info, uint8_t* p_sep_info_idx, uint8_t seid,
                                        uint8_t* p_num_protect, uint8_t* p_protect_info);
 
+bool bta_av_co_audio_retry_sbc(tBTA_AV_HNDL handle, const RawAddress& address, uint8_t seid,
+                               uint8_t* codec_info);
+
 /*******************************************************************************
  *
  * Function         bta_av_co_audio_setconfig

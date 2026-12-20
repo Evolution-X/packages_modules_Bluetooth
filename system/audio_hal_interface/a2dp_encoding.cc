@@ -19,9 +19,11 @@
 #include <vector>
 
 #include "aidl/a2dp/a2dp_encoding_aidl.h"
+#include "aidl/a2dp/codec_status_aidl.h"
 #include "hal_version_manager.h"
 #include "hardware/bt_av.h"
 #include "hidl/a2dp_encoding_hidl.h"
+#include "hidl/codec_status_hidl.h"
 
 namespace bluetooth {
 namespace audio {
@@ -213,6 +215,13 @@ btav_a2dp_codec_sample_rate_t get_supported_pcm_sample_rates() {
     return aidl::a2dp::get_supported_pcm_sample_rates();
   }
   return hidl::a2dp::get_supported_pcm_sample_rates();
+}
+
+bool supports_sbc_48khz() {
+  if (HalVersionManager::GetHalTransport() == BluetoothAudioHalTransport::HIDL) {
+    return hidl::codec::SupportsSbc48kHz();
+  }
+  return aidl::a2dp::codec::SupportsSbc48kHz();
 }
 
 }  // namespace a2dp

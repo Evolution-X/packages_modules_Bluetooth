@@ -1232,14 +1232,15 @@ void BtifAvSource::Init(btav_source_callbacks_t* callbacks, int max_connected_au
                   ? bluetooth::audio::a2dp::get_supported_pcm_sample_rates()
                   : BTAV_A2DP_CODEC_SAMPLE_RATE_NONE;
 
-  bta_av_co_init(codec_priorities, supported_pcm_sample_rates,
-                 std::move(optional_codecs_disabled_devices), a2dp_offload_enabled,
-                 offload_v2_supported, supported_codecs);
-
+  // The local codec capabilities depend on the encoder capabilities read here.
   if (!btif_a2dp_source_init(a2dp_offload_enabled, offload_v2_supported, offloading_preference)) {
     complete_promise.set_value(BtifStatus(FAIL));
     return;
   }
+
+  bta_av_co_init(codec_priorities, supported_pcm_sample_rates,
+                 std::move(optional_codecs_disabled_devices), a2dp_offload_enabled,
+                 offload_v2_supported, supported_codecs);
 
   enabled_ = true;
   btif_enable_service(BTA_A2DP_SOURCE_SERVICE_ID);

@@ -413,6 +413,9 @@ typedef enum {
   // of removing the bond information. In this case, just ignore the request.
   INTEROP_IGNORE_VIRTUAL_UNPLUG,
 
+  // Some sinks accept SBC at 48 kHz but fail to play it correctly.
+  INTEROP_DISABLE_SBC_48KHZ,
+
   END_OF_INTEROP_LIST
 } interop_feature_t;
 
