@@ -168,7 +168,10 @@ struct HciLayer::impl {
       delete hci_abort_alarm_;
     }
     command_queue_.clear();
-    handler->CallSynchronously([]() {});  // Make sure all events related to hci_layer are completed
+    // Make sure all events related to hci_layer are completed
+    if (!handler->Synchronize(std::chrono::milliseconds(2000))) {
+      log::warn("Timed out waiting for pending HCI events");
+    }
   }
 
   void SetLeAclDataConsumer(LeAclDataConsumer* le_acl_data_consumer) {
